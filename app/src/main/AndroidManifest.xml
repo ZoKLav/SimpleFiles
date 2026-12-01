@@ -1,10 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- SDK defaults must be established before Android parses the application. -->
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="28" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:allowBackup="true" android:label="@string/app_name" android:theme="@style/AppTheme" android:requestLegacyExternalStorage="true">
+    <application android:allowBackup="true" android:label="@string/app_name" android:theme="@style/AppTheme" android:requestLegacyExternalStorage="true" android:resizeableActivity="true">
         <provider android:name=".LocalFileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true" />
         <activity android:name=".SettingsActivity" android:exported="false" />
         <!-- Exposes shared storage to the system Storage Access Framework picker. -->

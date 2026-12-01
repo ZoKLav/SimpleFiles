@@ -230,10 +230,10 @@ public class SettingsActivity extends Activity {
         });
     row(
         "About SimpleFiles",
-        "Version 1.2.1 · Android 7.0+ · Java",
+        "Version 1.2.2 · Android 7.0+ · Java",
         () ->
             new DialogTheme.Builder(this)
-                .setTitle("SimpleFiles 1.2.1")
+                .setTitle("SimpleFiles 1.2.2")
                 .setMessage(
                     "Select files using their checkboxes or a long press, then use the visible"
                         + " action ribbon. Long-press a Home shortcut to open another tab. Root"
