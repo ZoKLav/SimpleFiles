@@ -11,11 +11,9 @@ import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsProvider;
-import android.webkit.MimeTypeMap;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.util.Locale;
 
 /**
  * Read-only Storage Access Framework provider for shared internal storage. The system DocumentsUI
@@ -104,13 +102,7 @@ public final class SimpleDocumentsProvider extends DocumentsProvider {
 
   private static String mimeType(File file) {
     if (file.isDirectory()) return DocumentsContract.Document.MIME_TYPE_DIR;
-    String name = file.getName();
-    int dot = name.lastIndexOf('.');
-    if (dot < 0) return "application/octet-stream";
-    String extension = name.substring(dot + 1).toLowerCase(Locale.ROOT);
-    if ("jpg".equals(extension)) extension = "jpeg";
-    String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
-    return mime == null ? "application/octet-stream" : mime;
+    return FileOpening.mimeType(file.getName(), null);
   }
 
   @Override

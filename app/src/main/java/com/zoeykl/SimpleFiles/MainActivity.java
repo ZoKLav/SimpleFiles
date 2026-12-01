@@ -1046,13 +1046,30 @@ public class MainActivity extends Activity {
       previewText(f);
       return;
     }
+    openExternal(f, false);
+  }
+
+  private void openExternal(File file, boolean chooseApp) {
+    if (!file.isFile() || !file.canRead()) {
+      toast("This file is missing or cannot be read");
+      return;
+    }
+    openExternal(fileUri(file), file.getName(), null, chooseApp);
+  }
+
+  /** Start the handler directly so Android's default apps and installer remain in control. */
+  private void openExternal(Uri uri, String name, String providerType, boolean chooseApp) {
     try {
-      Intent i = new Intent(Intent.ACTION_VIEW);
-      i.setDataAndType(fileUri(f), mime(f));
-      i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-      startActivity(i);
-    } catch (Exception e) {
-      toast("No app can open this file");
+      Intent intent = FileOpening.viewIntent(uri, name, providerType);
+      if (chooseApp || "*/*".equals(intent.getType()))
+        intent = Intent.createChooser(intent, "Open with");
+      startActivity(intent);
+    } catch (ActivityNotFoundException e) {
+      toast("No installed app can open this file type");
+    } catch (SecurityException e) {
+      toast("Android denied access to this file");
+    } catch (IllegalArgumentException e) {
+      toast("This file could not be opened");
     }
   }
 
@@ -1423,11 +1440,10 @@ public class MainActivity extends Activity {
             + f.canRead()
             + "  Writable: "
             + f.canWrite();
-    new DialogTheme.Builder(this)
-        .setTitle("Details")
-        .setMessage(msg)
-        .setPositiveButton("Close", null)
-        .show();
+    DialogTheme.Builder dialog = new DialogTheme.Builder(this);
+    dialog.setTitle("Details").setMessage(msg).setPositiveButton("Close", null);
+    if (!isDir(f)) dialog.setNeutralButton("Open with", (d, w) -> openExternal(f, true));
+    dialog.show();
   }
 
   private void showZip(File f) {
@@ -1450,6 +1466,7 @@ public class MainActivity extends Activity {
           .setTitle(f.getName() + "  ·  " + a.length + " entries")
           .setItems(a, (d, n) -> toast(a[n]))
           .setNeutralButton("Extract here", (d, w) -> extractZip(f))
+          .setNegativeButton("Open with", (d, w) -> openExternal(f, true))
           .setPositiveButton("Close", null)
           .show();
     } catch (Exception e) {
@@ -1513,6 +1530,7 @@ public class MainActivity extends Activity {
       new DialogTheme.Builder(this)
           .setTitle(f.getName())
           .setView(sv)
+          .setNeutralButton("Open with", (d, w) -> openExternal(f, true))
           .setPositiveButton("Close", null)
           .show();
     } catch (Exception e) {
@@ -1673,6 +1691,8 @@ public class MainActivity extends Activity {
     Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(safTree, docId);
     ArrayList<Uri> uris = new ArrayList<>();
     ArrayList<String> labels = new ArrayList<>();
+    ArrayList<String> displayNames = new ArrayList<>();
+    ArrayList<String> mimeTypes = new ArrayList<>();
     ArrayList<Boolean> dirs = new ArrayList<>();
     try (Cursor c =
         getContentResolver()
@@ -1693,6 +1713,8 @@ public class MainActivity extends Activity {
           boolean dir = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
           Uri u = DocumentsContract.buildDocumentUriUsingTree(safTree, id);
           uris.add(u);
+          displayNames.add(name);
+          mimeTypes.add(mime);
           dirs.add(dir);
           labels.add(
               (dir ? "Folder: " : "File: ")
@@ -1717,14 +1739,7 @@ public class MainActivity extends Activity {
                   toast("Could not open folder");
                 }
               } else {
-                try {
-                  Intent i = new Intent(Intent.ACTION_VIEW);
-                  i.setDataAndType(uris.get(n), getContentResolver().getType(uris.get(n)));
-                  i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                  startActivity(i);
-                } catch (Exception e) {
-                  toast("No app can open this file");
-                }
+                openExternal(uris.get(n), displayNames.get(n), mimeTypes.get(n), false);
               }
             })
         .setNeutralButton(
@@ -1818,10 +1833,7 @@ public class MainActivity extends Activity {
   }
 
   private String mime(File f) {
-    String e = ext(f);
-    if (e.equals("jpg")) e = "jpeg";
-    String m = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(e);
-    return m == null ? "*/*" : m;
+    return FileOpening.mimeType(f.getName(), null);
   }
 
   private String date(long t) {

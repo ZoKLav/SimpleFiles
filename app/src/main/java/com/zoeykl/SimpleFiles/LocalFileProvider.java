@@ -9,7 +9,6 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
-import android.webkit.MimeTypeMap;
 import java.io.File;
 import java.io.FileNotFoundException;
 
@@ -28,14 +27,7 @@ public class LocalFileProvider extends ContentProvider {
   @Override
   public String getType(Uri uri) {
     File f = file(uri);
-    if (f == null) return "application/octet-stream";
-    String n = f.getName();
-    int i = n.lastIndexOf('.');
-    String m =
-        i < 0
-            ? null
-            : MimeTypeMap.getSingleton().getMimeTypeFromExtension(n.substring(i + 1).toLowerCase());
-    return m == null ? "application/octet-stream" : m;
+    return FileOpening.mimeType(f == null ? null : f.getName(), null);
   }
 
   @Override
