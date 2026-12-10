@@ -98,6 +98,12 @@ final class ActionIcon extends Drawable {
         line(c, 12, 11, 12, 18);
         c.drawPoint(12, 7, paint);
         break;
+      case "archive":
+        c.drawRoundRect(3, 4, 21, 21, 2, 2, paint);
+        line(c, 3, 9, 21, 9);
+        line(c, 10, 13, 14, 13);
+        line(c, 10, 16, 14, 16);
+        break;
       case "pin":
         line(c, 8, 3, 18, 3);
         line(c, 10, 3, 10, 10);

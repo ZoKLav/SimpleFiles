@@ -26,10 +26,7 @@ public class SettingsActivity extends Activity {
   @Override
   public void onCreate(Bundle state) {
     prefs = getSharedPreferences("prefs", 0);
-    setTheme(
-        prefs.getBoolean("dark", false)
-            ? android.R.style.Theme_Material_NoActionBar
-            : android.R.style.Theme_Material_Light_NoActionBar);
+    setTheme(new Appearance(this).themeResource());
     super.onCreate(state);
     browserFolder = getIntent().getStringExtra("currentFolder");
     drawPage();
@@ -84,12 +81,14 @@ public class SettingsActivity extends Activity {
     section("Appearance");
     toggle(
         "Dark mode",
-        prefs.getBoolean("dark", false),
+        prefs.getBoolean("dark", true),
         v -> {
           prefs.edit().putBoolean("dark", v).apply();
           recreate();
         });
-    grayBrightness();
+    row("Dark mode preset", theme.presetLabel(true), () -> choosePalette(true));
+    row("Light mode preset", theme.presetLabel(false), () -> choosePalette(false));
+    if (theme.dark) grayBrightness();
     colorRow("Accent and selection", "accent");
     colorRow("Folder icons", "folderColor");
     colorRow("File icons", "fileColor");
@@ -107,23 +106,7 @@ public class SettingsActivity extends Activity {
                 .setPositiveButton(
                     "Reset",
                     (d, w) -> {
-                      SharedPreferences.Editor e = prefs.edit();
-                      for (String key :
-                          new String[] {
-                            "accent",
-                            "folderColor",
-                            "fileColor",
-                            "toolbarColor",
-                            "background_light",
-                            "background_dark",
-                            "surface_light",
-                            "surface_dark",
-                            "text_light",
-                            "text_dark",
-                            "darkGray",
-                            "customColors"
-                          }) e.remove(key);
-                      e.apply();
+                      theme.reset();
                       drawPage();
                     })
                 .show());
@@ -245,6 +228,26 @@ public class SettingsActivity extends Activity {
     content.addView(credit);
   }
 
+  private void choosePalette(boolean darkMode) {
+    Appearance.Palette[] presets = theme.presets(darkMode);
+    String[] labels = new String[presets.length + 1];
+    String active = theme.selected(darkMode);
+    int at = presets.length;
+    for (int i = 0; i < presets.length; i++) {
+      labels[i] = presets[i].label;
+      if (active.equals(presets[i].id)) at = i;
+    }
+    labels[presets.length] = "Custom colors";
+    new DialogTheme.Builder(this)
+        .setTitle(darkMode ? "Dark mode preset" : "Light mode preset")
+        .setSingleChoiceItems(labels, at, (dialog, choice) -> {
+          theme.selectPreset(darkMode, choice == presets.length ? "custom" : presets[choice].id);
+          dialog.dismiss();
+          drawPage();
+        })
+        .setNegativeButton("Cancel", null).show();
+  }
+
   /** One slider sets neutral gray page/panel colors; individual color editors can override them. */
   private void grayBrightness() {
     row(
@@ -268,8 +271,7 @@ public class SettingsActivity extends Activity {
             if (user) {
               int gray = Math.round(progress * 255f / 100f);
               int panel = Math.min(255, gray + 12);
-              prefs
-                  .edit()
+              theme.editCustom(true)
                   .putInt("darkGray", progress)
                   .putInt("background_dark", Color.rgb(gray, gray, gray))
                   .putInt("surface_dark", Color.rgb(panel, panel, panel))
@@ -555,7 +557,7 @@ public class SettingsActivity extends Activity {
             .setNeutralButton(
                 "Default",
                 (d, w) -> {
-                  prefs.edit().remove(theme.key(role)).apply();
+                  theme.resetRole(role);
                   drawPage();
                 })
             .setPositiveButton("Apply and save", null)
@@ -573,8 +575,7 @@ public class SettingsActivity extends Activity {
                       Set<String> custom =
                           new HashSet<>(prefs.getStringSet("customColors", Collections.emptySet()));
                       custom.add(String.format(Locale.ROOT, "#%06X", value[0] & 0xffffff));
-                      prefs
-                          .edit()
+                      theme.editCustom(theme.dark)
                           .putInt(theme.key(role), value[0])
                           .putStringSet("customColors", custom)
                           .apply();

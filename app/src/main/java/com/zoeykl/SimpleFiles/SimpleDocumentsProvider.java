@@ -125,7 +125,7 @@ public final class SimpleDocumentsProvider extends DocumentsProvider {
           row.add("Internal storage");
           break;
         case DocumentsContract.Root.COLUMN_FLAGS:
-          row.add(0);
+          row.add(DocumentsContract.Root.FLAG_LOCAL_ONLY | DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD);
           break;
         case DocumentsContract.Root.COLUMN_MIME_TYPES:
           row.add("*/*");

@@ -36,9 +36,9 @@ public class MainActivity extends Activity {
       rootMode = false,
       showHidden = false,
       descending = false;
-  private boolean pickerMode = false, pickerMultiple = false, pickerDocuments = false;
-  private String[] pickerMimeTypes = {"*/*"};
-  private int activeTab = 0, sort = 0, accent = 0xff4169e1;
+  private int activeTab = 0, sort = 0, accent = 0xffff5265;
+  private final java.util.concurrent.ExecutorService archiveWork =
+      java.util.concurrent.Executors.newSingleThreadExecutor();
   private final String[] sortNames = {"Name", "Date modified", "Size", "Type"};
   private final ArrayList<BrowseTab> tabs = new ArrayList<>();
   private final LinkedHashSet<File> selected = new LinkedHashSet<>();
@@ -76,26 +76,10 @@ public class MainActivity extends Activity {
   @Override
   public void onCreate(Bundle state) {
     prefs = getSharedPreferences("prefs", 0);
-    dark = prefs.getBoolean("dark", false);
-    setTheme(
-        dark
-            ? android.R.style.Theme_Material_NoActionBar
-            : android.R.style.Theme_Material_Light_NoActionBar);
+    appearance = new Appearance(this);
+    dark = appearance.dark;
+    setTheme(appearance.themeResource());
     super.onCreate(state);
-    String action = getIntent().getAction();
-    pickerMode =
-        this instanceof PickerActivity
-            && (Intent.ACTION_GET_CONTENT.equals(action)
-                || Intent.ACTION_OPEN_DOCUMENT.equals(action)
-                || Intent.ACTION_PICK.equals(action));
-    if (pickerMode) {
-      pickerDocuments = Intent.ACTION_OPEN_DOCUMENT.equals(action);
-      pickerMultiple = getIntent().getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
-      String[] requested = getIntent().getStringArrayExtra(Intent.EXTRA_MIME_TYPES);
-      String fallback = getIntent().getType();
-      if (requested != null && requested.length > 0) pickerMimeTypes = requested;
-      else pickerMimeTypes = new String[] {fallback == null ? "*/*" : fallback};
-    }
     base = Environment.getExternalStorageDirectory();
     if (base == null) base = new File("/");
     current = base;
@@ -116,11 +100,6 @@ public class MainActivity extends Activity {
       clipboardCut = state.getBoolean("cut");
       ArrayList<String> selection = state.getStringArrayList("selection");
       if (selection != null) for (String path : selection) selected.add(new File(path));
-    }
-    if (pickerMode) {
-      rootMode = false;
-      clipboard.clear();
-      if (state == null) selected.clear();
     }
     if (tabs.isEmpty()) tabs.add(new BrowseTab(startupLocation()));
     restoreLocation();
@@ -148,7 +127,7 @@ public class MainActivity extends Activity {
   }
 
   private void loadPrefs() {
-    rootMode = !pickerMode && prefs.getBoolean("rootMode", false);
+    rootMode = prefs.getBoolean("rootMode", false);
     appearance = new Appearance(this);
     dark = appearance.dark;
     accent = appearance.color("accent");
@@ -164,14 +143,15 @@ public class MainActivity extends Activity {
     if (root != null) {
       boolean previous = dark;
       loadPrefs();
-      if (previous != dark)
-        setTheme(
-            dark
-                ? android.R.style.Theme_Material_NoActionBar
-                : android.R.style.Theme_Material_Light_NoActionBar);
+      if (previous != dark) setTheme(appearance.themeResource());
       buildUi();
       render();
     }
+  }
+
+  @Override protected void onDestroy() {
+    archiveWork.shutdownNow();
+    super.onDestroy();
   }
 
   @Override
@@ -253,18 +233,9 @@ public class MainActivity extends Activity {
     title.setEllipsize(android.text.TextUtils.TruncateAt.END);
     top.addView(title, new LinearLayout.LayoutParams(0, dp(56), 1));
     title.setGravity(Gravity.CENTER_VERTICAL);
-    button(
-        top,
-        pickerMode ? "×" : "⌕",
-        pickerMode ? "Cancel selection" : "Search folder",
-        () -> {
-          if (pickerMode) {
-            setResult(RESULT_CANCELED);
-            finish();
-          } else search();
-        });
-    button(top, "↻", "Refresh folder", () -> render());
-    if (!pickerMode) button(top, "⚙", "Settings", () -> openSettings());
+    button(top, "⌕", "Search folder", this::search);
+    button(top, "↻", "Refresh folder", this::render);
+    button(top, "⚙", "Settings", this::openSettings);
     HorizontalScrollView tabScroll = new HorizontalScrollView(this);
     tabScroll.setHorizontalScrollBarEnabled(false);
     tabsBar = new LinearLayout(this);
@@ -310,16 +281,14 @@ public class MainActivity extends Activity {
     sortButton.setGravity(Gravity.CENTER);
     viewBar.addView(sortButton, new LinearLayout.LayoutParams(0, dp(48), 1));
     sortButton.setOnClickListener(v -> chooseSort());
-    if (!pickerMode) {
-      button(viewBar, "▣", "Open Android folder provider", () -> pickTree());
-      rootSwitch = new Switch(this);
-      rootSwitch.setText("Root  ");
-      rootSwitch.setTextColor(fg());
-      rootSwitch.setChecked(rootMode);
-      rootSwitch.setContentDescription("Root Mode");
-      viewBar.addView(rootSwitch, new LinearLayout.LayoutParams(-2, dp(48)));
-      rootSwitch.setOnCheckedChangeListener((b, enabled) -> changeRoot(enabled));
-    }
+    button(viewBar, "▣", "Open Android folder provider", this::pickTree);
+    rootSwitch = new Switch(this);
+    rootSwitch.setText("Root  ");
+    rootSwitch.setTextColor(fg());
+    rootSwitch.setChecked(rootMode);
+    rootSwitch.setContentDescription("Root Mode");
+    viewBar.addView(rootSwitch, new LinearLayout.LayoutParams(-2, dp(48)));
+    rootSwitch.setOnCheckedChangeListener((b, enabled) -> changeRoot(enabled));
     ScrollView scroll = new ScrollView(this);
     scroll.setFillViewport(true);
     listHost = new LinearLayout(this);
@@ -327,7 +296,7 @@ public class MainActivity extends Activity {
     listHost.setPadding(dp(8), dp(8), dp(8), dp(12));
     scroll.addView(listHost);
     root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-    if (!pickerMode) buildActionRibbon();
+    buildActionRibbon();
     bottomBar = new LinearLayout(this);
     bottomBar.setPadding(dp(14), dp(8), dp(14), dp(8));
     bottomBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -340,12 +309,7 @@ public class MainActivity extends Activity {
     if (root == null) return;
     visibleFiles = homeView ? new ArrayList<>() : files();
     selected.retainAll(visibleFiles);
-    title.setText(
-        pickerMode
-            ? (pickerMultiple ? "Choose files" : "Choose a file")
-            : (selected.isEmpty()
-                ? (homeView ? "Home" : shortName(current))
-                : selected.size() + " selected"));
+    title.setText(selected.isEmpty() ? (homeView ? "Home" : shortName(current)) : selected.size() + " selected");
     pathLabel.setText(homeView ? "Home" : current.getAbsolutePath());
     renderTabs();
     renderBreadcrumbs();
@@ -558,7 +522,6 @@ public class MainActivity extends Activity {
       File[] fs = current.listFiles();
       if (fs != null) for (File f : fs) if (showHidden || !f.isHidden()) out.add(f);
     }
-    if (pickerMode) out.removeIf(f -> !isDir(f) && (!f.isFile() || !pickerMimeMatches(f)));
     Collections.sort(
         out,
         (a, b) -> {
@@ -610,9 +573,7 @@ public class MainActivity extends Activity {
               rootError != null
                   ? rootError
                   : current.canRead()
-                      ? (pickerMode
-                          ? "No files of the requested type in this folder"
-                          : "This folder is empty")
+                      ? "This folder is empty"
                       : "This folder is unavailable. Check storage access or choose another"
                             + " location.",
               15,
@@ -685,7 +646,7 @@ public class MainActivity extends Activity {
     if (asGrid) {
       LinearLayout tools = new LinearLayout(this);
       TextView tick =
-          text(pickerMode && isDir(f) ? "›" : (selected.contains(f) ? "✓" : "□"), 17, true);
+          text(selected.contains(f) ? "✓" : "□", 17, true);
       tick.setTextColor(accent);
       tools.addView(tick, new LinearLayout.LayoutParams(0, dp(48), 1));
       tick.setGravity(Gravity.CENTER);
@@ -700,7 +661,7 @@ public class MainActivity extends Activity {
       box.addView(name, new LinearLayout.LayoutParams(-1, 0, 1));
     } else {
       TextView tick =
-          text(pickerMode && isDir(f) ? "›" : (selected.contains(f) ? "✓" : "□"), 16, true);
+          text(selected.contains(f) ? "✓" : "□", 16, true);
       tick.setTextColor(accent);
       tick.setGravity(Gravity.CENTER);
       tick.setContentDescription("Select " + f.getName());
@@ -728,8 +689,7 @@ public class MainActivity extends Activity {
     }
     box.setOnClickListener(
         v -> {
-          if (pickerMode) open(f);
-          else if (!selected.isEmpty()) toggleSelection(f);
+          if (!selected.isEmpty()) toggleSelection(f);
           else open(f);
         });
     box.setOnLongClickListener(
@@ -741,54 +701,12 @@ public class MainActivity extends Activity {
   }
 
   private void toggleSelection(File f) {
-    if (pickerMode) {
-      if (isDir(f)) {
-        navigate(f.getAbsolutePath());
-        return;
-      }
-      if (!pickerMimeMatches(f)) {
-        toast("This file type wasn't requested");
-        return;
-      }
-      if (!pickerMultiple) {
-        finishPicking(Collections.singletonList(f));
-        return;
-      }
-    }
     if (!selected.remove(f)) selected.add(f);
     render();
   }
 
   private void renderBottom() {
     bottomBar.removeAllViews();
-    if (pickerMode) {
-      TextView hint =
-          text(
-              pickerMultiple ? (selected.size() + " selected") : "Tap a file to choose", 13, false);
-      hint.setTextColor(muted());
-      hint.setGravity(Gravity.CENTER_VERTICAL);
-      bottomBar.addView(hint, new LinearLayout.LayoutParams(0, dp(48), 1));
-      if (pickerMultiple) {
-        TextView add = text("Add (" + selected.size() + ")", 14, true);
-        add.setTextColor(appearance.color("toolbarColor"));
-        add.setGravity(Gravity.CENTER);
-        add.setContentDescription("Add selected files to the requesting app");
-        add.setEnabled(!selected.isEmpty());
-        add.setAlpha(selected.isEmpty() ? .4f : 1f);
-        bottomBar.addView(add, new LinearLayout.LayoutParams(dp(104), dp(48)));
-        add.setOnClickListener(v -> finishPicking(new ArrayList<>(selected)));
-      }
-      TextView cancel = text("Cancel", 14, true);
-      cancel.setTextColor(appearance.color("toolbarColor"));
-      cancel.setGravity(Gravity.CENTER);
-      bottomBar.addView(cancel, new LinearLayout.LayoutParams(dp(80), dp(48)));
-      cancel.setOnClickListener(
-          v -> {
-            setResult(RESULT_CANCELED);
-            finish();
-          });
-      return;
-    }
     String status = homeView ? "Home" : visibleFiles.size() + " items";
     if (!selected.isEmpty()) status += " · " + selected.size() + " selected";
     if (!clipboard.isEmpty())
@@ -921,6 +839,7 @@ public class MainActivity extends Activity {
         });
     command(secondary, "share", "Share", () -> shareFiles(new ArrayList<>(selected)));
     command(secondary, "info", "Properties", () -> details(selected.iterator().next()));
+    command(secondary, "archive", "ZIP", this::createZip);
     command(
         secondary,
         "pin",
@@ -960,7 +879,6 @@ public class MainActivity extends Activity {
   }
 
   private void updateActions() {
-    if (pickerMode) return;
     boolean any = !selected.isEmpty(), one = selected.size() == 1, share = any;
     for (File f : selected) if (isDir(f)) share = false;
     actionEnabled("cut", any);
@@ -971,6 +889,7 @@ public class MainActivity extends Activity {
     actionEnabled("new", !homeView);
     actionEnabled("select", !visibleFiles.isEmpty());
     actionEnabled("share", share);
+    actionEnabled("archive", any && !homeView);
     actionEnabled("info", one);
     actionEnabled("pin", one ? isDir(selected.iterator().next()) : !any && !homeView);
     View select = actionButtons.get("select");
@@ -1024,22 +943,15 @@ public class MainActivity extends Activity {
     render();
   }
 
-  /**
-   * Picker requests return granted URIs; normal browsing chooses folder, preview or installed app.
-   */
   private void open(File f) {
-    if (pickerMode) {
-      if (isDir(f)) navigate(f.getAbsolutePath());
-      else if (pickerMultiple) toggleSelection(f);
-      else finishPicking(Collections.singletonList(f));
-      return;
-    }
     if (isDir(f)) {
       navigate(f.getAbsolutePath());
       return;
     }
-    if (ext(f).equals("zip")) {
-      showZip(f);
+    if (ArchiveFiles.format(f.getName()) != null) {
+      Intent archive = new Intent(this, ArchiveActivity.class);
+      archive.putExtra(ArchiveActivity.PATH, f.getAbsolutePath());
+      startActivity(archive);
       return;
     }
     if (isText(f)) {
@@ -1070,47 +982,6 @@ public class MainActivity extends Activity {
       toast("Android denied access to this file");
     } catch (IllegalArgumentException e) {
       toast("This file could not be opened");
-    }
-  }
-
-  /** Enforce the MIME type(s) requested by the receiving application. */
-  private boolean pickerMimeMatches(File file) {
-    String actual = mime(file);
-    if ("*/*".equals(actual)) actual = "application/octet-stream";
-    for (String requested : pickerMimeTypes)
-      if (requested != null && ClipDescription.compareMimeTypes(actual, requested)) return true;
-    return false;
-  }
-
-  /** Return a readable, permission-granted document URI, never a file:// path. */
-  private void finishPicking(List<File> files) {
-    if (files.isEmpty()) {
-      toast("Choose at least one file");
-      return;
-    }
-    try {
-      ClipData clip = null;
-      Uri first = null;
-      for (File file : files) {
-        if (!file.isFile() || !file.canRead() || !pickerMimeMatches(file)) {
-          toast("Can't share " + file.getName());
-          return;
-        }
-        Uri uri = SimpleDocumentsProvider.uriForFile(this, file);
-        if (first == null) {
-          first = uri;
-          clip = ClipData.newUri(getContentResolver(), file.getName(), uri);
-        } else clip.addItem(new ClipData.Item(uri));
-      }
-      Intent result = new Intent();
-      result.setData(first);
-      result.setClipData(clip);
-      result.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-      if (pickerDocuments) result.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-      setResult(RESULT_OK, result);
-      finish();
-    } catch (Exception e) {
-      toast("Unable to provide the file: " + e.getMessage());
     }
   }
 
@@ -1446,72 +1317,50 @@ public class MainActivity extends Activity {
     dialog.show();
   }
 
-  private void showZip(File f) {
-    try {
-      java.util.zip.ZipFile z = new java.util.zip.ZipFile(f);
-      ArrayList<String> names = new ArrayList<>();
-      Enumeration<? extends java.util.zip.ZipEntry> en = z.entries();
-      long total = 0;
-      while (en.hasMoreElements()) {
-        java.util.zip.ZipEntry e = en.nextElement();
-        names.add(
-            (e.isDirectory() ? "Folder: " : "File: ")
-                + e.getName()
-                + (e.isDirectory() ? "" : "  ·  " + pretty(e.getSize())));
-        total += Math.max(0, e.getSize());
-      }
-      z.close();
-      String[] a = names.toArray(new String[0]);
-      new DialogTheme.Builder(this)
-          .setTitle(f.getName() + "  ·  " + a.length + " entries")
-          .setItems(a, (d, n) -> toast(a[n]))
-          .setNeutralButton("Extract here", (d, w) -> extractZip(f))
-          .setNegativeButton("Open with", (d, w) -> openExternal(f, true))
-          .setPositiveButton("Close", null)
-          .show();
-    } catch (Exception e) {
-      toast("Could not read archive");
-    }
+  private void createZip() {
+    ArrayList<File> entries = new ArrayList<>(selected);
+    if (entries.isEmpty() || homeView) return;
+    File destination = current;
+    String base = entries.size() == 1 ? entries.get(0).getName() : "Archive";
+    EditText name = input("ZIP filename");
+    name.setSingleLine(true);
+    name.setText(base.toLowerCase(Locale.ROOT).endsWith(".zip")
+        ? ArchiveFiles.baseName(base) + "-archive.zip" : base + ".zip");
+    name.setSelectAllOnFocus(true);
+    new DialogTheme.Builder(this).setTitle("Create ZIP").setView(name)
+        .setNegativeButton("Cancel", null)
+        .setPositiveButton("Create", (dialog, button) -> writeZip(entries, destination, name.getText().toString()))
+        .show();
   }
 
-  /** Canonical containment rejects archive entries that would escape the destination folder. */
-  private void extractZip(File zip) {
-    new DialogTheme.Builder(this)
-        .setTitle("Extract archive here?")
-        .setMessage("Files with matching names may be replaced.")
-        .setNegativeButton("Cancel", null)
-        .setPositiveButton(
-            "Extract",
-            (d, w) -> {
-              int count = 0;
-              try {
-                java.util.zip.ZipInputStream in =
-                    new java.util.zip.ZipInputStream(new FileInputStream(zip));
-                java.util.zip.ZipEntry en;
-                byte[] b = new byte[32768];
-                while ((en = in.getNextEntry()) != null) {
-                  File out = new File(current, en.getName());
-                  if (!out.getCanonicalPath()
-                      .startsWith(current.getCanonicalPath() + File.separator)) continue;
-                  if (en.isDirectory()) out.mkdirs();
-                  else {
-                    File p = out.getParentFile();
-                    if (p != null) p.mkdirs();
-                    FileOutputStream o = new FileOutputStream(out);
-                    int n;
-                    while ((n = in.read(b)) > 0) o.write(b, 0, n);
-                    o.close();
-                    count++;
-                  }
-                }
-                in.close();
-                toast("Extracted " + count + " file(s)");
-              } catch (Exception e) {
-                toast("Extraction failed: " + e.getMessage());
-              }
-              render();
-            })
-        .show();
+  private void writeZip(ArrayList<File> entries, File destination, String name) {
+    AlertDialog progress = new DialogTheme.Builder(this).setMessage("Creating ZIP…")
+        .setNegativeButton("Cancel", null).create();
+    java.util.concurrent.Future<?> task = archiveWork.submit(() -> {
+      try {
+        File saved = ArchiveFiles.createZip(entries, destination, name);
+        runOnUiThread(() -> {
+          if (isDestroyed() || isFinishing()) return;
+          progress.dismiss();
+          selected.removeAll(entries);
+          render();
+          toast("Created " + saved.getName());
+        });
+      } catch (InterruptedIOException ignored) {
+        runOnUiThread(() -> { if (!isDestroyed()) progress.dismiss(); });
+      } catch (Exception | OutOfMemoryError error) {
+        runOnUiThread(() -> {
+          if (isDestroyed() || isFinishing()) return;
+          progress.dismiss();
+          String reason = error.getMessage();
+          toast(reason == null ? "Could not create ZIP" : reason);
+        });
+      }
+    });
+    progress.setOnCancelListener(dialog -> task.cancel(true));
+    progress.setOnShowListener(dialog -> progress.getButton(AlertDialog.BUTTON_NEGATIVE)
+        .setOnClickListener(view -> progress.cancel()));
+    progress.show();
   }
 
   private void previewText(File f) {
