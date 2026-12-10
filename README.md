@@ -1,6 +1,6 @@
 # SimpleFiles
 
-A file manager for Android 7.0+ that lets you manage your fucking files. Written in Java, with an interface inspired by Windows Explorer, because apparently “folders, useful buttons, and predictable navigation” needed to become a controversial product strategy.
+A file manager for Android 8.0+ that lets you manage your fucking files. Written in Java, with an interface inspired by Windows Explorer, because apparently “folders, useful buttons, and predictable navigation” needed to become a controversial product strategy.
 
 ## Features
 
@@ -44,6 +44,7 @@ Select your files with the checkboxes or a long press, then tap the button. The 
 - Preset colors and a saved custom-color palette.
 - Individual color resets and a complete appearance reset.
 - Tintable file and folder icons; photo thumbnails keep their original colors.
+- Syncs appearance with SimpleGallery if it is installed
 
 ### Home and settings
 
@@ -77,6 +78,31 @@ Select your files with the checkboxes or a long press, then tap the button. The 
 **Android storage restrictions still apply.** Folder providers can also limit available operations, and a permission denial will remain a permission denial after you describe it as unacceptable.
 
 ## Changelog
+
+## 1.2.5
+
+- Added a read-only theme provider for SimpleGallery 1.2.2 or later. It exposes the active appearance mode and seven color roles to the matching signed Gallery package.
+- Notifies Gallery when the mode, preset, or custom colors change. SimpleFiles remains usable on its own.
+
+## 1.2.4
+
+- Made the SimpleGallery red and black palette the fresh-install default.
+- Added independent dark and light presets. Kept individual color controls and saved custom palettes, including colors supplied by older installs.
+- Replaced the ZIP entry dialog with hierarchical archive browsing for ZIP, 7z, TAR.GZ, TGZ, and TAR.
+- Added extraction of the full archive, a folder, or a single file. Outputs go into a new sibling folder. Entries with unsafe paths are skipped, and ZIP file checksums are checked during extraction.
+- Added a ZIP command for selected files and folders. ZIP creation preserves paths and empty directories and refuses to replace an existing archive.
+- Moved archive operations off the UI thread and added cancellation for ZIP creation and extraction.
+- Kept standard ZIP operations on Android 7.0 and later. The expanded reader and additional formats require Android 8.0 or later.
+
+## 1.2.3
+
+- Replaced the inherited file-manager picker with a dedicated activity for upload and document selection.
+- Added Recent and Browse views, image thumbnails, confirmation for multi-select, and a separate way to open Android's picker.
+- Applied the calling app's requested MIME types, multi-select setting, and local-only preference. Added support for the legacy Android image, video, and audio collection MIME types.
+- Registered the picker for `ACTION_GET_CONTENT`, `ACTION_OPEN_DOCUMENT`, and media `ACTION_PICK`, including Android's openable category. Kept the SimpleFiles location in Android's Storage Access Framework.
+- Returned only selected content URIs, with read grants and ClipData. Offered persistable grants for document requests when available.
+- Kept root and file management controls in the launcher app. Opening a picker no longer automatically takes the caller to storage settings.
+- Signed this release with the SimpleGallery signing key.
 
 ### 1.2.0
 
