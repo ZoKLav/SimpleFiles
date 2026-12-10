@@ -79,6 +79,12 @@ Select your files with the checkboxes or a long press, then tap the button. The 
 
 ## Changelog
 
+## 1.2.7
+
+- Added a red folder launcher icon.
+- Enabled the shared-storage write permission on Android 10 and request it when needed for renaming.
+- Added a folder-picker rename path for Android 10 when direct renaming is denied.
+
 ## 1.2.5
 
 - Added a read-only theme provider for SimpleGallery 1.2.2 or later. It exposes the active appearance mode and seven color roles to the matching signed Gallery package.
