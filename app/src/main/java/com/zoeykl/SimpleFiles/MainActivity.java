@@ -46,7 +46,9 @@ public class MainActivity extends Activity {
   private ArrayList<File> clipboard = new ArrayList<>(), visibleFiles = new ArrayList<>();
   private Uri safTree;
   private final ArrayList<String> safStack = new ArrayList<>();
-  private final int REQ_PERMISSION = 101, REQ_TREE = 102;
+  private final int REQ_PERMISSION = 101, REQ_TREE = 102, REQ_RENAME_WRITE = 103, REQ_RENAME_TREE = 104;
+  private Runnable renameAfterPermission;
+  private File renameSource, renameDestination;
 
   /** Each tab owns its back/forward stack; visiting a new path discards forward history. */
   private static class BrowseTab {
@@ -98,6 +100,12 @@ public class MainActivity extends Activity {
       ArrayList<String> clips = state.getStringArrayList("clipboard");
       if (clips != null) for (String path : clips) clipboard.add(new File(path));
       clipboardCut = state.getBoolean("cut");
+      String pendingSource = state.getString("renameSource");
+      String pendingDestination = state.getString("renameDestination");
+      if (pendingSource != null && pendingDestination != null) {
+        renameSource = new File(pendingSource);
+        renameDestination = new File(pendingDestination);
+      }
       ArrayList<String> selection = state.getStringArrayList("selection");
       if (selection != null) for (String path : selection) selected.add(new File(path));
     }
@@ -121,6 +129,10 @@ public class MainActivity extends Activity {
     for (File f : clipboard) paths.add(f.getAbsolutePath());
     state.putStringArrayList("clipboard", paths);
     state.putBoolean("cut", clipboardCut);
+    if (renameSource != null && renameDestination != null) {
+      state.putString("renameSource", renameSource.getPath());
+      state.putString("renameDestination", renameDestination.getPath());
+    }
     paths = new ArrayList<>();
     for (File f : selected) paths.add(f.getAbsolutePath());
     state.putStringArrayList("selection", paths);
@@ -157,6 +169,11 @@ public class MainActivity extends Activity {
   @Override
   public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
     super.onRequestPermissionsResult(request, permissions, grants);
+    if (request == REQ_RENAME_WRITE) {
+      Runnable retry = renameAfterPermission;
+      renameAfterPermission = null;
+      if (retry != null) retry.run();
+    }
     render();
   }
 
@@ -1111,37 +1128,158 @@ public class MainActivity extends Activity {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Rename", null)
             .create();
-    dialog.setOnShowListener(
-        d ->
-            dialog
-                .getButton(-1)
-                .setOnClickListener(
-                    v -> {
-                      if (!validName(input)) return;
-                      File dest = new File(file.getParentFile(), input.getText().toString().trim());
-                      if (file.equals(dest)) {
-                        dialog.dismiss();
-                        return;
-                      }
-                      if (operationExists(dest)) {
-                        input.setError("That name already exists");
-                        return;
-                      }
-                      boolean ok =
-                          rootMode
-                              ? root(
-                                  "mv "
-                                      + q(file.getAbsolutePath())
-                                      + " "
-                                      + q(dest.getAbsolutePath()))
-                              : file.renameTo(dest);
-                      if (ok) {
-                        dialog.dismiss();
-                        selected.clear();
-                        render();
-                      } else input.setError("Rename failed");
-                    }));
+    dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        .setOnClickListener(v -> {
+          if (!validName(input)) return;
+          File dest = new File(file.getParentFile(), input.getText().toString().trim());
+          if (file.equals(dest)) {
+            dialog.dismiss();
+            return;
+          }
+          if (!rootMode && Build.VERSION.SDK_INT <= 29 && sharedParentId(file) != null
+              && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                  != PackageManager.PERMISSION_GRANTED) {
+            renameAfterPermission = () -> {
+              if (dialog.isShowing()) renameLocal(file, dest, input, dialog);
+            };
+            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_RENAME_WRITE);
+          } else {
+            renameLocal(file, dest, input, dialog);
+          }
+        }));
     dialog.show();
+  }
+
+  private void renameLocal(File file, File dest, EditText input, AlertDialog dialog) {
+    boolean caseOnly = !rootMode && file.getName().equalsIgnoreCase(dest.getName());
+    if (operationExists(dest) && !(caseOnly && caseAlias(file, dest))) {
+      input.setError("That name already exists");
+      return;
+    }
+    try {
+      if (rootMode) {
+        if (!root("mv " + q(file.getAbsolutePath()) + " " + q(dest.getAbsolutePath()))) {
+          input.setError("Root could not rename this item");
+          return;
+        }
+      } else if (Build.VERSION.SDK_INT >= 26 && !caseOnly) {
+        MoveApi26.rename(file, dest);
+      } else {
+        android.system.Os.rename(file.getPath(), dest.getPath());
+      }
+      dialog.dismiss();
+      finishRename(file, dest);
+    } catch (IOException | android.system.ErrnoException | SecurityException ex) {
+      if (dest.exists() && !(caseOnly && caseAlias(file, dest))) {
+        input.setError("That name already exists");
+      } else if (Build.VERSION.SDK_INT == 29 && sharedParentId(file) != null) {
+        new DialogTheme.Builder(this).setTitle("Rename with folder access?")
+            .setMessage("Choose the folder containing " + file.getName()
+                + " and allow access so Android can rename it.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Choose folder", (d, w) -> pickRenameFolder(file, dest, dialog))
+            .show();
+      } else {
+        input.setError("Could not rename this item. Check write access to its folder.");
+      }
+    }
+  }
+
+  private static final class MoveApi26 {
+    static void rename(File source, File destination) throws IOException {
+      java.nio.file.Files.move(source.toPath(), destination.toPath());
+    }
+  }
+
+  private boolean caseAlias(File source, File destination) {
+    String[] names = source.getParentFile().list();
+    return names != null && Arrays.asList(names).contains(source.getName())
+        && !Arrays.asList(names).contains(destination.getName());
+  }
+
+  private String sharedParentId(File file) {
+    try {
+      File parent = file.getParentFile().getCanonicalFile();
+      File primary = base.getCanonicalFile();
+      String path = parent.getPath(), home = primary.getPath();
+      if (path.equals(home)) return "primary:";
+      if (path.startsWith(home + "/")) return "primary:" + path.substring(home.length() + 1);
+      android.os.storage.StorageManager manager = getSystemService(android.os.storage.StorageManager.class);
+      android.os.storage.StorageVolume volume = manager == null ? null : manager.getStorageVolume(parent);
+      String uuid = volume == null ? null : volume.getUuid();
+      if (uuid != null) {
+        String mount = new File("/storage", uuid).getCanonicalPath();
+        if (path.equals(mount)) return uuid + ":";
+        if (path.startsWith(mount + "/")) return uuid + ":" + path.substring(mount.length() + 1);
+      }
+    } catch (IOException | RuntimeException ignored) { }
+    return null;
+  }
+
+  private void pickRenameFolder(File file, File dest, AlertDialog dialog) {
+    try {
+      Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+          .putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+              DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", sharedParentId(file)));
+      renameSource = file;
+      renameDestination = dest;
+      startActivityForResult(picker, REQ_RENAME_TREE);
+      dialog.dismiss();
+    } catch (RuntimeException ex) {
+      renameSource = renameDestination = null;
+      toast("Folder picker unavailable");
+    }
+  }
+
+  private void renameInGrantedFolder(Uri tree) {
+    File source = renameSource, destination = renameDestination;
+    renameSource = renameDestination = null;
+    if (tree == null || source == null || destination == null) return;
+    try {
+      String expected = sharedParentId(source);
+      if (!"com.android.externalstorage.documents".equals(tree.getAuthority())
+          || expected == null || !expected.equals(DocumentsContract.getTreeDocumentId(tree))) {
+        toast("Choose the folder that contains the original item.");
+        return;
+      }
+      Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, expected);
+      String originalId = null;
+      try (Cursor rows = getContentResolver().query(children, new String[]{
+          DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+          null, null, null)) {
+        while (rows != null && rows.moveToNext()) {
+          String name = rows.getString(1);
+          if (destination.getName().equals(name)) {
+            toast("That name already exists.");
+            return;
+          }
+          if (source.getName().equals(name)) originalId = rows.getString(0);
+        }
+      }
+      if (originalId == null) {
+        toast("The original item is no longer in that folder.");
+        return;
+      }
+      Uri document = DocumentsContract.buildDocumentUriUsingTree(tree, originalId);
+      Uri renamed = DocumentsContract.renameDocument(getContentResolver(), document, destination.getName());
+      if (renamed == null) {
+        toast("The folder provider could not rename this item.");
+        return;
+      }
+      finishRename(source, destination);
+    } catch (java.io.FileNotFoundException | RuntimeException ex) {
+      toast("The folder provider could not rename this item.");
+    }
+  }
+
+  private void finishRename(File source, File destination) {
+    if (destination.isFile() && sharedParentId(destination) != null) {
+      android.media.MediaScannerConnection.scanFile(this,
+          new String[]{source.getPath(), destination.getPath()}, null, null);
+    }
+    selected.clear();
+    render();
   }
 
   private EditText input(String hint) {
@@ -1484,14 +1622,16 @@ public class MainActivity extends Activity {
           }
         }
       }
-    } else if (Build.VERSION.SDK_INT >= 23
-        && checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
-            != PackageManager.PERMISSION_GRANTED)
+    } else if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+            != PackageManager.PERMISSION_GRANTED
+        || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            != PackageManager.PERMISSION_GRANTED) {
       requestPermissions(
           new String[] {
             Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE
           },
           REQ_PERMISSION);
+    }
   }
 
   private void pickTree() {
@@ -1510,6 +1650,10 @@ public class MainActivity extends Activity {
   @Override
   protected void onActivityResult(int r, int c, Intent data) {
     super.onActivityResult(r, c, data);
+    if (r == REQ_RENAME_TREE) {
+      renameInGrantedFolder(c == RESULT_OK && data != null ? data.getData() : null);
+      return;
+    }
     if (r == REQ_TREE && c == RESULT_OK && data != null) {
       safTree = data.getData();
       try {
